@@ -19,6 +19,20 @@ The initial apply added eight Terraform resources. The portal overview shows fiv
 
 ![Project 19 resource group and its top-level Azure resources](screenshots/02-deployed-resource-group.png)
 
+## FinOps: estimating and controlling lab costs
+
+Before deployment, I estimated the cost of a two-hour lab in East US 2. Using the Linux pay-as-you-go rates quoted during planning, the original `Standard_D2s_v6` option came to about **$0.21** with its OS disk. The deployed `Standard_D2as_v6` came to about **$0.19**. Subscription availability drove the SKU change; the lower estimated compute cost was a secondary benefit.
+
+| Scenario for the deployed VM | VM compute at $0.0908/hour | 32 GiB Standard SSD LRS at $2.40 per 730 hours | Estimated total (USD) |
+|---|---:|---:|---:|
+| Run for two hours, then delete the lab | $0.1816 | $0.0066 | **$0.19** |
+| Leave the lab running for 730 hours | $66.28 | $2.40 | **$68.68** |
+| Keep the VM deallocated for 730 hours and retain its disk | $0.00 | $2.40 | **$2.40** |
+
+These planning estimates use a 730-hour month and exclude free-trial credits, taxes, disk transactions, and outbound data transfer. Actual billed cost was not measured. Pricing references: [Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) and [Azure managed disk pricing](https://azure.microsoft.com/en-us/pricing/details/managed-disks/).
+
+I used the tags `project = 19`, `environment = lab`, and `managed_by = terraform` on the resource group and supported resources to identify the lab for cost review. The main cost control was its lifetime: after collecting the test results, I destroyed the VM and its managed OS disk and verified removal of the resource group in the [cleanup check](#cleanup).
+
 ## Establishing the baseline
 
 I started with a priority-4096 inbound rule, `deny-all-inbound`. It matched traffic from any source to any destination port.
