@@ -4,9 +4,9 @@ I used Terraform to deploy an Ubuntu VM in a private Azure subnet and tested a s
 
 ## Deployment and placement
 
-When Azure reported subscription restrictions for my first choice, `Standard_D2s_v6`, I paused the deployment and asked Copilot to find the next best VM size that could run Ubuntu 24.04 with Trusted Launch. I wanted to keep the lab in East US 2 if a compatible size was available there.
+When Azure reported subscription restrictions for `Standard_D2s_v6`, I paused the deployment and looked for an alternative in East US 2 that supported Ubuntu 24.04 and Trusted Launch.
 
-Copilot returned `Standard_D2as_v6`. I reviewed the checks: its VM family had 10 vCPUs free, the VM needed two, and zone 2 was outside the listed restrictions. With the two-hour estimate at about $0.19 including the OS disk, I approved the revised Terraform plan.
+I chose `Standard_D2as_v6` in zone 2 after reviewing the quota and zone restrictions. Its VM family had 10 vCPUs available, the VM required two, and zone 2 was outside the listed restrictions. The estimated cost for two hours was $0.19 including the OS disk. I approved the revised Terraform plan.
 
 | Component | Deployed configuration |
 |---|---|
