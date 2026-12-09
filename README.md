@@ -1,31 +1,69 @@
-# Project 19 - Azure VNet, NSG, and Linux VM
+# Project 19 · Deploying a Private Azure VM and Verifying SSH Access Rules
 
-This Terraform lab provisioned a private Ubuntu VM and its network security
-controls in East US 2. The deployment was tested and then destroyed. **The
-Azure resource group `rg-p19-terraform` currently does not exist.** The
-screenshots below document the historical deployment and checks; they do not
-represent live resources.
+I used Terraform to deploy an Ubuntu VM in a private Azure subnet and tested a specific access requirement: permit inbound SSH from one private IP while keeping other inbound traffic blocked. Azure Network Watcher identified the rule that matched each test. Changing just the source IP or the destination port turned an **Allow** into a **Deny**.
 
-## Architecture
+## Deployment and placement
 
-- Resource group: `rg-p19-terraform`
-- Region and zone: East US 2 (`eastus2`), zone 2
-- VM: `Standard_D2as_v6`, Canonical Ubuntu 24.04 LTS, Trusted Launch enabled
-- Network: VNet `10.19.0.0/16`, subnet `10.19.1.0/24`
-- VM NIC: private IP `10.19.1.4` during the lab; no public IP
-- OS disk: 32 GiB Standard SSD LRS
-- NSG: associated with the VM NIC
+My first VM choice had subscription restrictions in East US 2. Before applying the plan, I checked the replacement SKU’s zone restrictions and its VM-family quota. The family had 10 vCPUs available, the VM needed two, and zone 2 was available to the subscription.
 
-The VM image reference uses Canonical's `latest` alias. Verify the current
-Ubuntu 24.04 image version and availability before recreating the lab.
+| Component | Deployed configuration |
+|---|---|
+| Resource group | `rg-p19-terraform` in East US 2, zone 2 for the VM |
+| Compute | `vm-project19-eastus2`, `Standard_D2as_v6`, Ubuntu 24.04 LTS, Trusted Launch |
+| Storage | 32 GiB Standard SSD LRS OS disk |
+| Network | VNet `10.19.0.0/16`, subnet `snet-vm` at `10.19.1.0/24` |
+| VM access | Private IP `10.19.1.4`, SSH public-key authentication, no public IP |
+| Security boundary | `nsg-project19-eastus2` attached to the VM’s network interface |
 
-The VM uses SSH public-key authentication. By default Terraform reads the
-public key at `~/.ssh/id_rsa.pub`; override `admin_ssh_public_key_path` for a
-different key path.
+The initial apply added eight Terraform resources. The portal overview shows five top-level Azure resources: the VM, OS disk, network interface, network security group (NSG), and VNet.
 
-## Read-only review
+![Project 19 resource group and its top-level Azure resources](screenshots/02-deployed-resource-group.png)
 
-Run these commands from this directory:
+## Establishing the baseline
+
+I started with a priority-4096 inbound rule, `deny-all-inbound`. It matched traffic from any source to any destination port.
+
+![Baseline NSG with deny-all-inbound at priority 4096](screenshots/03-nsg-before.png)
+
+I used **Network Watcher IP flow verify** to evaluate inbound TCP from `10.19.1.10:50000` to the VM at `10.19.1.4:22`. The result named `securityRules/deny-all-inbound` as the reason SSH was blocked.
+
+![Baseline IP flow verification denied SSH](screenshots/04-ssh-denied-before.png)
+
+## Making one Terraform change
+
+I added `allow-ssh-test-source` at priority **100**. It matched exactly one source address (`10.19.1.10/32`), one destination address (`10.19.1.4/32`), and TCP destination port **22**. I reviewed the plan before applying it: **1 to add, 0 to change, 0 to destroy**.
+
+![Terraform plan for the scoped SSH exception](screenshots/05-ssh-exception-plan.png)
+
+After apply, the NSG showed both rules. Azure evaluated priority 100 first. Traffic outside that exception continued to the priority-4096 deny rule.
+
+![NSG after adding the scoped SSH exception](screenshots/06-nsg-after.png)
+
+## Verifying the result
+
+I kept the VM address and source port fixed and changed one input at a time. These are NSG policy decisions for the specified packets. An end-to-end SSH login was outside the scope of the test.
+
+| Test after apply | Source | Destination | Decision | Matching rule |
+|---|---|---|---|---|
+| Repeat the baseline SSH test | `10.19.1.10:50000` | `10.19.1.4:22` | **Allow** | `allow-ssh-test-source` |
+| Change only the source IP | `10.19.1.11:50000` | `10.19.1.4:22` | **Deny** | `deny-all-inbound` |
+| Change only the destination port from the first test | `10.19.1.10:50000` | `10.19.1.4:80` | **Deny** | `deny-all-inbound` |
+
+![IP flow results for allowed and denied SSH sources](screenshots/07-ssh-source-comparison.png)
+
+![IP flow verification denied TCP port 80](screenshots/08-port-80-denied.png)
+
+## Cleanup
+
+I reviewed the destroy plan for all nine Terraform resources in `rg-p19-terraform`. The ninth resource was the SSH exception added after the initial deployment.
+
+![Terraform destroy preview for Project 19](screenshots/09-destroy-preview.png)
+
+Terraform reported nine resources destroyed. After cleanup, `terraform state list` returned no resources, and `az group exists --name rg-p19-terraform` returned `false`.
+
+## Reviewing or recreating the lab
+
+The published configuration includes both NSG rules. From the repository directory, use an authenticated Azure CLI session and run:
 
 ```powershell
 terraform init
@@ -34,84 +72,6 @@ terraform validate
 terraform plan
 ```
 
-The AzureRM provider sets
-`resource_provider_registrations = "none"` so Terraform will not register
-Azure resource providers. Review the plan before any deployment. Do not run
-`terraform apply` or `terraform destroy` without explicit approval.
+Check the selected subscription, current VM-family quota, zone availability, and resolved Ubuntu image before approving an apply. The image uses Canonical’s `latest` alias. The NIC receives a dynamic private IP, so verify that its address matches the destination in the SSH rule when recreating the lab.
 
-The resource group is named `rg-p19-terraform`. By default, AzureRM uses the
-subscription from your local Azure CLI context. To select a different one, set
-`subscription_id` with a local, untracked `terraform.tfvars` file or
-`-var="subscription_id=<your-subscription-guid>"`.
-
-## Deployment preflight
-
-The selected VM family quota was checked before deployment, and zone 2 was
-outside the subscription-restricted zones.
-
-## Deployed infrastructure
-
-The Azure portal showed five top-level resources in the resource group: VM,
-NIC, NSG, managed OS disk, and VNet. Terraform also managed the resource group,
-subnet, NSG rules, and NIC-to-NSG association; these different views explain
-why resource counts differ.
-
-![Project 19 resource group and its top-level Azure resources](screenshots/02-deployed-resource-group.png)
-
-## Baseline inbound policy
-
-The baseline NSG had a custom priority-4096 `deny-all-inbound` rule.
-
-![Baseline NSG with deny-all-inbound at priority 4096](screenshots/03-nsg-before.png)
-
-Before adding the scoped exception, Network Watcher denied SSH from
-`10.19.1.10:50000` to `10.19.1.4:22`.
-
-![Baseline IP flow verification denied SSH](screenshots/04-ssh-denied-before.png)
-
-## Scoped SSH exception
-
-A reviewed Terraform plan added one rule: priority-100
-`allow-ssh-test-source`, allowing inbound TCP port 22 only from
-`10.19.1.10/32` to `10.19.1.4/32`. The priority-4096 deny remains in place.
-
-![Terraform plan for the scoped SSH exception](screenshots/05-ssh-exception-plan.png)
-
-After deployment, the NSG showed the allow rule above the deny rule.
-
-![NSG after adding the scoped SSH exception](screenshots/06-nsg-after.png)
-
-The test addresses are private lab IPs. The allow rule does not expose SSH to
-the public internet. The VM NIC used dynamic private IP allocation during the
-lab, while this test rule targets `10.19.1.4/32`; update the rule or configure
-a stable private IP if recreating the VM and its address changes.
-
-## Verify the exception
-
-Network Watcher allowed the `.10` source to TCP/22 and denied the `.11` source
-to the same destination. These checks evaluate NSG rules; they do not verify
-that an SSH login or end-to-end network connection succeeds.
-
-![IP flow results for allowed and denied SSH sources](screenshots/07-ssh-source-comparison.png)
-
-Changing only the destination port to TCP/80 from the allowed source resulted
-in a deny.
-
-![IP flow verification denied TCP port 80](screenshots/08-port-80-denied.png)
-
-## Cleanup
-
-The destroy preview showed nine Terraform-managed resources to remove, all in
-`rg-p19-terraform`.
-
-![Terraform destroy preview for Project 19](screenshots/09-destroy-preview.png)
-
-The reviewed destroy completed successfully: Terraform reported nine resources
-destroyed, `terraform state list` returned no resources, and Azure CLI confirmed
-that `rg-p19-terraform` no longer exists.
-
-## GitHub hygiene
-
-Do not commit Terraform state, plan files, `.tfvars` files, or credentials.
-Keep `.terraform.lock.hcl` so provider selections remain reproducible. The
-subscription ID is not hard-coded in the published Terraform configuration.
+The default SSH public-key path is `~/.ssh/id_rsa.pub`. Set `admin_ssh_public_key_path` to use another key and `subscription_id` to override the local CLI subscription. The provider uses `resource_provider_registrations = "none"`. Review and approve deployment and destruction separately. Keep local state, plans, credentials, and `.tfvars` files out of version control, and retain `.terraform.lock.hcl` for reproducible provider selection.
